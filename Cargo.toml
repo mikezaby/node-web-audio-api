@@ -17,6 +17,9 @@ napi-derive = "3.5"
 web-audio-api = "1.8"
 # web-audio-api = { path = "../web-audio-api-rs" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 napi-build = "2.3"
 

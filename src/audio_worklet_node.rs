@@ -603,6 +603,20 @@ pub fn run_audio_worklet_global_scope(env: Env, worklet_id: u32, mut processors:
             // Best effort; the scheduling policy lasts until the worker's OS thread exits.
             let _ = audio_thread_priority::promote_current_thread_to_real_time(frames, sample_rate);
         }
+        // DEBUG(wait-experiment): NWA_WORKER_RT=<priority> runs the Worker at SCHED_FIFO
+        #[cfg(target_os = "linux")]
+        if let Some(priority) = std::env::var("NWA_WORKER_RT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            let param = libc::sched_param {
+                sched_priority: priority,
+            };
+            // SAFETY: sets the scheduling of the calling thread, with a valid parameter
+            if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) } != 0 {
+                eprintln!("NWA_WORKER_RT: {}", std::io::Error::last_os_error());
+            }
+        }
     }
 
     // Handle incoming commands, then yield back to the event loop.
