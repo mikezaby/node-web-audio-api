@@ -12,7 +12,9 @@ version = "2.2.0"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-audio_thread_priority = "0.38"
+# Without D-Bus, as web-audio-api does: features merge across the build, so D-Bus here would
+# switch its render helpers to RealtimeKit and make every Linux build need libdbus-1-dev
+audio_thread_priority = { version = "0.38", default-features = false }
 crossbeam-channel = "0.5"
 napi = { version = "3.10", features=["napi9", "tokio_rt", "serde-json"] }
 napi-derive = "3.5"
