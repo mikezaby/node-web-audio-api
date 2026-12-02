@@ -9,10 +9,18 @@ import {
   kHiddenProperty,
 } from './lib/utils.js';
 import {
+  kAcquireContent,
   kNapiObj,
 } from './lib/symbols.js';
 
 export class AudioBuffer {
+  // Per channel, the ArrayBuffer over the native samples that getChannelData
+  // hands out, until a node acquires the content
+  #channelBuffers = [];
+  // One of them was detached by someone else, so its samples may still be
+  // viewed from another ArrayBuffer: no node may share them
+  #detached = false;
+
   constructor(options) {
     if (arguments.length < 1) {
       throw new TypeError(`Failed to construct 'AudioBuffer': 1 argument required, but only ${arguments.length} present`);
@@ -208,11 +216,42 @@ export class AudioBuffer {
       context: `Failed to execute 'getChannelData' on 'AudioBuffer': channel`,
     });
 
-    try {
-      return this[kNapiObj].getChannelData(channel);
-    } catch (err) {
-      throwSanitizedError(err);
+    let buffer = this.#channelBuffers[channel];
+
+    if (buffer === undefined || buffer.detached) {
+      this.#detached ||= buffer !== undefined;
+
+      try {
+        // A view of the native samples, which copy themselves on the first
+        // write after a node acquired them (cf. "Audio Buffer Copying")
+        buffer = this[kNapiObj].getChannelData(channel).buffer;
+      } catch (err) {
+        throwSanitizedError(err);
+      }
+
+      this.#channelBuffers[channel] = buffer;
     }
+
+    return new Float32Array(buffer);
+  }
+
+  // cf. https://webaudio.github.io/web-audio-api/#acquire-the-content
+  // Returns false when the invoker gets zero-length channel data instead
+  [kAcquireContent]() {
+    // [spec] If any of the AudioBuffer's ArrayBuffers are detached, return
+    // a zero-length channel data buffer to the invoker.
+    if (this.#detached || this.#channelBuffers.some(buffer => buffer.detached)) {
+      this.#detached = true;
+      return false;
+    }
+
+    // [spec] Detach all ArrayBuffers for arrays previously returned by
+    // getChannelData() on this AudioBuffer. The node then holds the only view
+    // of those samples, and the next getChannelData() returns a copy.
+    this.#channelBuffers.forEach(buffer => buffer.transfer(0));
+    this.#channelBuffers = [];
+
+    return true;
   }
 }
 

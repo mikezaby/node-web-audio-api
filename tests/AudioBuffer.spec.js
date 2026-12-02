@@ -176,6 +176,50 @@ describe('AudioBuffer', () => {
         assert.isTrue(samples.every(sample => sample === index + 1), `render ${index + 1}`);
       });
     });
+
+    // cf. https://webaudio.github.io/web-audio-api/#acquire-the-content
+    it(`getChannelData() should not read samples its AudioBuffer gave to a node`, () => {
+      const audioContext = new OfflineAudioContext(1, 128, 48000);
+
+      for (let i = 0; i < 20; i++) {
+        const audioBuffer = new AudioBuffer({ length: 1000, sampleRate: 48000 });
+        const kept = audioBuffer.getChannelData(0).fill(1);
+        const convolver = new ConvolverNode(audioContext, { disableNormalization: true });
+        convolver.buffer = audioBuffer;
+        // copies the samples the convolver shares, which it then lets go
+        audioBuffer.getChannelData(0);
+        convolver.buffer = null;
+
+        for (let j = 0; j < 20; j++) {
+          new AudioBuffer({ length: 1000, sampleRate: 48000 }).getChannelData(0).fill(2);
+        }
+
+        assert.isTrue(kept.length === 0 || kept.every(sample => sample === 1), `try ${i + 1} read freed samples`);
+        // [spec] acquiring the content detaches the arrays
+        assert.equal(kept.length, 0, `try ${i + 1}`);
+      }
+    });
+
+    it(`AudioBufferSourceNode should acquire the content of its buffer on start()`, async () => {
+      const audioContext = new OfflineAudioContext(1, 128, 48000);
+      const audioBuffer = new AudioBuffer({ length: 128, sampleRate: 48000 });
+      const before = audioBuffer.getChannelData(0);
+      const src = new AudioBufferSourceNode(audioContext, { buffer: audioBuffer });
+      src.connect(audioContext.destination);
+
+      // not acquired yet: the array is still the buffer's content
+      before.fill(0.5);
+      assert.equal(audioBuffer.getChannelData(0)[0], 0.5);
+
+      src.start();
+      assert.equal(before.length, 0);
+      // a copy: the node keeps what it acquired
+      audioBuffer.getChannelData(0).fill(-1);
+      audioBuffer.copyToChannel(new Float32Array(128).fill(-1), 0);
+
+      const rendered = await audioContext.startRendering();
+      assert.isTrue(rendered.getChannelData(0).every(sample => sample === 0.5));
+    });
   });
 
   describe(`buffer attribute`, () => {

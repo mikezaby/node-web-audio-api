@@ -34,6 +34,7 @@ import {
 import {
   kNapiObj,
   kAudioBuffer,
+  kAcquireContent,
 } from './lib/symbols.js';
 
 import {
@@ -61,6 +62,12 @@ export class AudioBufferSourceNode extends AudioScheduledSourceNode {
   #playbackRate = null;
   #detune = null;
 
+  // [spec] [[buffer set]]
+  #bufferSet = false;
+  #sourceStarted = false;
+  // The buffer whose content the native node holds, given on acquiring it
+  #acquiredBuffer = null;
+
   constructor(context, options) {
 
     if (arguments.length < 1) {
@@ -82,14 +89,11 @@ export class AudioBufferSourceNode extends AudioScheduledSourceNode {
         if (!(options.buffer instanceof AudioBuffer)) {
           throw new TypeError('Failed to construct \'AudioBufferSourceNode\': Failed to read the \'buffer\' property from AudioBufferSourceOptions: The provided value cannot be converted to \'AudioBuffer\'');
         }
-
-        parsedOptions.buffer = options.buffer[kNapiObj];
-      } else {
-        parsedOptions.buffer = null;
       }
-    } else {
-      parsedOptions.buffer = null;
     }
+
+    // set after the node is created, by the setter, which acquires its content
+    parsedOptions.buffer = null;
 
     if (options && options.detune !== undefined) {
       parsedOptions.detune = conversions['float'](options.detune, {
@@ -152,7 +156,7 @@ export class AudioBufferSourceNode extends AudioScheduledSourceNode {
     });
 
     if (options && options.buffer !== undefined) {
-      this[kAudioBuffer] = options.buffer;
+      this.buffer = options.buffer;
     }
 
     this.#playbackRate = new AudioParam({
@@ -196,17 +200,42 @@ export class AudioBufferSourceNode extends AudioScheduledSourceNode {
       throw new TypeError('Failed to set the \'buffer\' property on \'AudioBufferSourceNode\': Failed to convert value to \'AudioBuffer\'');
     }
 
-    try {
-      if (value === null) {
-        this[kNapiObj].buffer = null;
-      } else {
-        this[kNapiObj].buffer = value[kNapiObj];
+    // [spec] If new buffer is not null and [[buffer set]] is true, throw an
+    // InvalidStateError and abort these steps.
+    if (value !== null) {
+      if (this.#bufferSet) {
+        throw new DOMException('cannot assign buffer twice', 'InvalidStateError');
       }
-    } catch (err) {
-      throwSanitizedError(err);
+
+      this.#bufferSet = true;
     }
 
     this[kAudioBuffer] = value;
+
+    // [spec] If start() has previously been called on this node, perform the
+    // operation acquire the content on buffer.
+    if (this.#sourceStarted) {
+      this.#acquireBuffer();
+    }
+  }
+
+  // The native node gets the buffer only once it acquires its content, as it
+  // shares the samples from then on
+  #acquireBuffer() {
+    const buffer = this[kAudioBuffer];
+
+    if (buffer === this.#acquiredBuffer) {
+      return;
+    }
+
+    this.#acquiredBuffer = buffer;
+
+    try {
+      // zero-length channel data plays nothing
+      this[kNapiObj].buffer = buffer !== null && buffer[kAcquireContent]() ? buffer[kNapiObj] : null;
+    } catch (err) {
+      throwSanitizedError(err);
+    }
   }
 
   get loop() {
@@ -304,11 +333,18 @@ export class AudioBufferSourceNode extends AudioScheduledSourceNode {
       });
     }
 
+    // [spec] start acquires the contents of the node's buffer
+    if (!this.#sourceStarted) {
+      this.#acquireBuffer();
+    }
+
     try {
-      return this[kNapiObj].start(when, offset, duration);
+      this[kNapiObj].start(when, offset, duration);
     } catch (err) {
       throwSanitizedError(err);
     }
+
+    this.#sourceStarted = true;
   }
 
 }

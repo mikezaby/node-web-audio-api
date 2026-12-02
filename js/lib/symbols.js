@@ -1,5 +1,6 @@
 export const kNapiObj = Symbol('node-web-audio-api:napi-obj');
 export const kAudioBuffer = Symbol('node-web-audio-api:audio-buffer');
+export const kAcquireContent = Symbol('node-web-audio-api:acquire-content');
 export const kPrivateConstructor = Symbol('node-web-audio-api:private-constructor');
 export const kCreateProcessor = Symbol('node-web-audio-api:create-processor');
 export const kCreateNativePort = Symbol('node-web-audio-api:create-native-port');

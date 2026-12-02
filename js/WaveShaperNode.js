@@ -34,6 +34,7 @@ import {
 import {
   kNapiObj,
   kAudioBuffer,
+  kAcquireContent,
 } from './lib/symbols.js';
 
 import {

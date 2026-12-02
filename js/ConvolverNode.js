@@ -34,6 +34,7 @@ import {
 import {
   kNapiObj,
   kAudioBuffer,
+  kAcquireContent,
 } from './lib/symbols.js';
 
 import {
@@ -79,14 +80,11 @@ export class ConvolverNode extends AudioNode {
         if (!(options.buffer instanceof AudioBuffer)) {
           throw new TypeError('Failed to construct \'ConvolverNode\': Failed to read the \'buffer\' property from ConvolverOptions: The provided value cannot be converted to \'AudioBuffer\'');
         }
-
-        parsedOptions.buffer = options.buffer[kNapiObj];
-      } else {
-        parsedOptions.buffer = null;
       }
-    } else {
-      parsedOptions.buffer = null;
     }
+
+    // set after the node is created, by the setter, which acquires its content
+    parsedOptions.buffer = null;
 
     if (options && options.disableNormalization !== undefined) {
       parsedOptions.disableNormalization = conversions['boolean'](options.disableNormalization, {
@@ -136,7 +134,7 @@ export class ConvolverNode extends AudioNode {
     });
 
     if (options && options.buffer !== undefined) {
-      this[kAudioBuffer] = options.buffer;
+      this.buffer = options.buffer;
     }
 
   }
@@ -166,6 +164,13 @@ export class ConvolverNode extends AudioNode {
       }
     } catch (err) {
       throwSanitizedError(err);
+    }
+
+    // [spec] When a ConvolverNode's buffer is set to an AudioBuffer it
+    // acquires the content of the AudioBuffer. Zero-length channel data
+    // leaves it without an impulse response, so it outputs silence.
+    if (value !== null && !value[kAcquireContent]()) {
+      this[kNapiObj].buffer = null;
     }
 
     this[kAudioBuffer] = value;
