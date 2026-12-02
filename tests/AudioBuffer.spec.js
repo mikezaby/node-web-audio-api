@@ -5,9 +5,12 @@ import {
   AudioBuffer,
   AudioBufferSourceNode,
   AudioContext,
+  ConstantSourceNode,
   ConvolverNode,
   OfflineAudioContext,
 } from '../index.js';
+
+import '../js/lib/expose-gc.js';
 
 describe('AudioBuffer', () => {
 
@@ -151,6 +154,27 @@ describe('AudioBuffer', () => {
       // make sure we use the underlying native buffer
       const emptyBuffer = new Float32Array(audioBuffer.length).fill(0);
       assert.notDeepEqual(audioBuffer.getChannelData(0), emptyBuffer);
+    });
+
+    // cf. https://github.com/ircam-ismm/node-web-audio-api/issues/80
+    it(`getChannelData() should keep its samples once its AudioBuffer is gone`, async () => {
+      const kept = [];
+
+      for (let i = 1; i <= 20; i++) {
+        const audioContext = new OfflineAudioContext(1, 48000, 48000);
+        const src = new ConstantSourceNode(audioContext, { offset: i });
+        src.connect(audioContext.destination);
+        src.start(0);
+
+        const audioBuffer = await audioContext.startRendering();
+        kept.push(audioBuffer.getChannelData(0));
+        global.gc();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+
+      kept.forEach((samples, index) => {
+        assert.isTrue(samples.every(sample => sample === index + 1), `render ${index + 1}`);
+      });
     });
   });
 

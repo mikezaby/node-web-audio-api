@@ -1,5 +1,4 @@
 use napi::bindgen_prelude::*;
-use napi::noop_finalize;
 use napi_derive::napi;
 
 use web_audio_api::*;
@@ -80,11 +79,12 @@ impl NapiAudioBuffer {
     }
 
     // cf. https://napi.rs/docs/concepts/typed-array#external-buffers
-    // @FIXME - cf. https://github.com/ircam-ismm/node-web-audio-api/issues/80
+    // cf. https://github.com/ircam-ismm/node-web-audio-api/issues/80
     #[napi(catch_unwind)]
     pub fn get_channel_data(
         &mut self,
         env: Env,
+        this: Reference<NapiAudioBuffer>,
         channel_number: u32,
     ) -> Result<Float32ArraySlice<'_>> {
         let channel_number = channel_number as usize;
@@ -93,9 +93,9 @@ impl NapiAudioBuffer {
         let len = channel_data.len();
 
         let channel_data = unsafe {
-            // We don't want to drop the underlying data when the buffer is GCed
-            // which could cause a double-free error when AudioBuffer is actually dropped
-            Float32ArraySlice::from_external(&env, data_ptr, len, data_ptr, noop_finalize)?
+            // The array views the buffer's own samples, so it holds the buffer
+            // until it is collected itself, and never frees them
+            Float32ArraySlice::from_external(&env, data_ptr, len, this, |_, this| drop(this))?
         };
 
         Ok(channel_data)
