@@ -20,7 +20,7 @@ use web_audio_api::worklet::{
 };
 use web_audio_api::{AudioParamDescriptor, AutomationRate};
 
-use crate::native_worklet::{native_processor, NativeProcessor};
+use crate::native_worklet::{native_processor, Inactive, NativeProcessor};
 use crate::{NapiAudioContext, NapiAudioParam, NapiOfflineAudioContext};
 
 /// Unique ID generator for AudioWorkletProcessors
@@ -1013,9 +1013,13 @@ impl NapiAudioWorkletNode {
         }
     }
 
-    /// Calls `callback` with each message the processor of a native node posts
+    /// Calls `callback` with each message the processor of a native node posts,
+    /// then with `undefined` once it first returns false
     #[napi]
-    pub fn onmessage(&self, callback: Function<Unknown<'static>, ()>) -> Result<()> {
+    pub fn onmessage(
+        &self,
+        callback: Function<Either<Unknown<'static>, Undefined>, ()>,
+    ) -> Result<()> {
         let Some(native) = self.native else {
             return Ok(());
         };
@@ -1024,7 +1028,10 @@ impl NapiAudioWorkletNode {
             .build_threadsafe_function()
             .weak::<true>() // do not prevent process to exit
             .build_callback(move |ctx: ThreadsafeCallContext<Box<dyn Any + Send>>| {
-                (native.encode_message)(&ctx.env, ctx.value)
+                if ctx.value.is::<Inactive>() {
+                    return Ok(Either::B(()));
+                }
+                (native.encode_message)(&ctx.env, ctx.value).map(Either::A)
             })?;
 
         self.inner.port().set_onmessage(move |message| {

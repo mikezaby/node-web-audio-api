@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   Worker,
   MessageChannel,
+  receiveMessageOnPort,
 } from 'node:worker_threads';
 // import {
 //   createRequire
@@ -316,19 +317,44 @@ export class AudioWorklet {
   }
 
   // The port of a node running a processor written in Rust: no Worker, the far
-  // end forwards to and from the processor, until the context closes
+  // end forwards to and from the processor, until the processor first returns
+  // false or the context closes.
+  //
+  // ponytail: Node never collects an open MessagePort, and the far end holds
+  // the node to reach the processor, so the node is let go only once the port
+  // closes. A browser keeps a port open while script holds its node; here a
+  // message posted after the processor returned false is dropped, as on a
+  // closed port. A processor that wants messages returns true.
   [kCreateNativePort](napiObj) {
     const { port1, port2 } = new MessageChannel();
+    // null once the port closes, so nothing left here holds the node
+    let target = napiObj;
 
-    port2.on('message', message => {
+    const forward = message => {
       try {
-        napiObj.postMessage(asBytes(message));
+        target.postMessage(asBytes(message));
       } catch (err) {
         console.log(err);
       }
-    });
+    };
+
+    port2.on('message', forward);
     port2.unref();
-    napiObj.onmessage(message => port2.postMessage(fromBytes(message)));
+    napiObj.onmessage(message => {
+      if (message !== undefined) {
+        port2.postMessage(fromBytes(message));
+        return;
+      }
+
+      // The processor returned false, after posting all it posted before.
+      // What the node posted is handed over first, in order and once.
+      for (let queued; (queued = receiveMessageOnPort(port2)) !== undefined;) {
+        forward(queued.message);
+      }
+      port2.close();
+      this.#nativePorts.delete(port2);
+      target = null;
+    });
     this.#nativePorts.add(port2);
 
     return port1;

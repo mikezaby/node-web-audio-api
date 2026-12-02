@@ -10,6 +10,8 @@ import {
   OfflineAudioContext,
   OscillatorNode,
 } from '../index.js';
+import nativeBinding from '../load-native.js';
+import { kCreateNativePort, kNapiObj } from '../js/lib/symbols.js';
 import { delay, getTime } from '@ircam/sc-utils';
 
 import '../js/lib/expose-gc.js';
@@ -451,5 +453,64 @@ describe('AudioWorkletNode', () => {
     console.log(`> processed ${n} blocks (theoretical ${numBlocks})`);
     // CI can
     assert.closeTo(n, numBlocks, CI ? 100 : 10);
+  });
+});
+
+describe('AudioWorkletNode running a processor written in Rust', () => {
+  it('should hand its processor what was posted before it returned false, once', async () => {
+    const audioContext = new OfflineAudioContext(1, 128, 48000);
+    const handed = [];
+    let fromProcessor = null;
+    const napiObj = {
+      postMessage: message => handed.push(message),
+      onmessage: callback => fromProcessor = callback,
+    };
+    const port = audioContext.audioWorklet[kCreateNativePort](napiObj);
+    const received = [];
+    port.on('message', message => received.push(message));
+    port.on('close', () => received.push('close'));
+
+    port.postMessage({ a: 1 });
+    port.postMessage({ b: 2 });
+    fromProcessor({ c: 3 });
+    fromProcessor(undefined); // the processor returned false
+    port.postMessage({ d: 4 });
+    await delay(50);
+
+    assert.deepEqual(handed, [{ a: 1 }, { b: 2 }]);
+    assert.deepEqual(received, [{ c: 3 }, 'close']);
+  });
+
+  // The processors written in Rust come from a crate that builds this library
+  // around its own, as Blibliki does: its stop for good on a null message
+  it('should keep its node while its processor runs, and let it go once it returns false', async function() {
+    if (!nativeBinding.hasNativeProcessor('scale-processor')) {
+      this.skip();
+    }
+    this.timeout(10000);
+
+    const audioContext = new AudioContext({ sinkId: { type: 'none' } });
+    const collected = new Set();
+    const registry = new FinalizationRegistry(name => collected.add(name));
+
+    let running = new AudioWorkletNode(audioContext, 'scale-processor');
+    let stopped = new AudioWorkletNode(audioContext, 'scale-processor');
+    registry.register(running[kNapiObj], 'running');
+    registry.register(stopped[kNapiObj], 'stopped');
+    running.connect(audioContext.destination);
+    stopped.connect(audioContext.destination);
+    stopped.port.postMessage(null);
+    await delay(100);
+
+    running = null;
+    stopped = null;
+    for (let i = 0; i < 5; i++) {
+      global.gc();
+      await delay(20);
+    }
+    await audioContext.close();
+
+    assert.isTrue(collected.has('stopped'));
+    assert.isFalse(collected.has('running'));
   });
 });

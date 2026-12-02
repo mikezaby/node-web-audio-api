@@ -11,6 +11,10 @@
 //! deserializer as the bytes of a `Uint8Array` view, and an object
 //! `{ Float32Array: <bytes> }` the processor posts arrives as a `Float32Array`
 //! of those bytes.
+//!
+//! The port closes once the processor first returns false (see
+//! `kCreateNativePort` in js/AudioWorklet.js), so a processor that still wants
+//! messages returns true.
 
 use std::any::Any;
 use std::sync::RwLock;
@@ -20,7 +24,56 @@ use napi_derive::napi;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use web_audio_api::context::{AudioContext, OfflineAudioContext};
-use web_audio_api::worklet::{AudioWorkletNode, AudioWorkletNodeOptions, AudioWorkletProcessor};
+use web_audio_api::worklet::{
+    AudioParamValues, AudioWorkletGlobalScope, AudioWorkletNode, AudioWorkletNodeOptions,
+    AudioWorkletProcessor,
+};
+use web_audio_api::AudioParamDescriptor;
+
+/// What a processor posts, after all it posted before, when it first returns false
+pub(crate) struct Inactive;
+
+/// Runs `P`, posting [`Inactive`] once it first returns false
+struct Native<P> {
+    processor: P,
+    active: bool,
+}
+
+impl<P: AudioWorkletProcessor<ProcessorOptions = ()>> AudioWorkletProcessor for Native<P> {
+    type ProcessorOptions = ();
+
+    fn constructor(options: ()) -> Self {
+        Self {
+            processor: P::constructor(options),
+            active: true,
+        }
+    }
+
+    fn parameter_descriptors() -> Vec<AudioParamDescriptor> {
+        P::parameter_descriptors()
+    }
+
+    fn process<'a, 'b>(
+        &mut self,
+        inputs: &'b [&'a [&'a [f32]]],
+        outputs: &'b mut [&'a mut [&'a mut [f32]]],
+        params: AudioParamValues<'b>,
+        scope: &'b AudioWorkletGlobalScope,
+    ) -> bool {
+        let active = self.processor.process(inputs, outputs, params, scope);
+        if self.active && !active {
+            self.active = false;
+            // ponytail: a full event queue drops it, and the port then closes
+            // with the context, as it did before
+            scope.post_message(Box::new(Inactive));
+        }
+        active
+    }
+
+    fn onmessage(&mut self, message: &mut dyn Any) {
+        self.processor.onmessage(message);
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeProcessor {
@@ -51,8 +104,8 @@ where
     E: Serialize + Send + 'static,
 {
     let processor = NativeProcessor {
-        create_online: |context, options| AudioWorkletNode::new::<P>(context, options),
-        create_offline: |context, options| AudioWorkletNode::new::<P>(context, options),
+        create_online: |context, options| AudioWorkletNode::new::<Native<P>>(context, options),
+        create_offline: |context, options| AudioWorkletNode::new::<Native<P>>(context, options),
         post_message: |env, value, node| {
             let message: M = env.from_js_value(value)?;
             node.port().post_message(message);
