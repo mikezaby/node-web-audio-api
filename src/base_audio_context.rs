@@ -57,6 +57,12 @@ macro_rules! base_audio_context_impl {
                 self.worklets.set_group(group);
             }
 
+            /// Non-standard: render tag of the nodes created from now on, see `readRenderTimes`
+            #[napi(js_name = "setRenderTag")]
+            pub fn set_render_tag(&self, tag: u32) {
+                self.inner.set_render_tag(tag);
+            }
+
             #[napi(getter, js_name = "state")]
             pub fn state(&self) -> String {
                 let str = match self.inner.state() {

@@ -300,6 +300,40 @@ export class AudioContext extends BaseAudioContext {
     throw new Error(`AudioContext::createMediaStreamDestination() is not yet implemented, cf. https://github.com/ircam-ismm/node-web-audio-api/issues/91 for more information`);
   }
 
+  /**
+   * Non-standard: time the rendering of every node from now on, or stop
+   *
+   * Off by default. While on, each node that renders costs two reads of the clock a render
+   * quantum. Read the times with readRenderTimes.
+   */
+  setRenderTiming(on) {
+    if (!(this instanceof AudioContext)) {
+      throw new TypeError('Invalid Invocation: Value of \'this\' must be of type \'AudioContext\'');
+    }
+
+    this[kNapiObj].setRenderTiming(conversions['boolean'](on));
+  }
+
+  /**
+   * Non-standard: how long each node took to render since the last read, and count anew
+   *
+   * Resolves to { nodes, missed }: one { id, renderGroup, renderTag, total, worst, quanta } per
+   * node that rendered while timing was on, times in seconds, `capacity` nodes at most, and the
+   * number of nodes that found no room. One read at a time.
+   */
+  readRenderTimes(capacity = 1024) {
+    if (!(this instanceof AudioContext)) {
+      throw new TypeError('Invalid Invocation: Value of \'this\' must be of type \'AudioContext\'');
+    }
+
+    capacity = conversions['unsigned long'](capacity, {
+      enforceRange: true,
+      context: `Failed to execute 'readRenderTimes' on 'AudioContext': The provided value (${capacity})`,
+    });
+
+    return new Promise(resolve => this[kNapiObj].readRenderTimes(capacity, resolve));
+  }
+
   // non-standard API
   runDiagnostics(callback) {
     if (!isFunction(callback)) {

@@ -4,7 +4,8 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use web_audio_api::context::{
-    AudioContext, AudioContextLatencyCategory, AudioContextOptions, BaseAudioContext,
+    AudioContext, AudioContextLatencyCategory, AudioContextOptions, AudioRenderTimes,
+    BaseAudioContext,
 };
 
 use crate::NapiAudioDestinationNode;
@@ -219,6 +220,39 @@ impl NapiAudioContext {
         Ok(())
     }
 
+    /// Non-standard: time the rendering of every node from now on, or stop
+    #[napi(js_name = "setRenderTiming")]
+    pub fn set_render_timing(&self, on: bool) {
+        self.inner.set_render_timing(on);
+    }
+
+    /// Non-standard: how long each node took to render since the last read, to `callback`
+    #[napi(catch_unwind, js_name = "readRenderTimes")]
+    pub fn read_render_times(
+        &self,
+        capacity: u32,
+        callback: Function<NapiRenderTimes, ()>,
+    ) -> Result<()> {
+        let tsfn = callback
+            .build_threadsafe_function()
+            .weak::<true>() // do not prevent process to exit
+            .build_callback(
+                move |ctx: napi::threadsafe_function::ThreadsafeCallContext<AudioRenderTimes>| {
+                    Ok(NapiRenderTimes::new(ctx.value))
+                },
+            )?;
+
+        self.inner
+            .read_render_times(capacity as usize, move |times| {
+                tsfn.call(
+                    times,
+                    napi::threadsafe_function::ThreadsafeFunctionCallMode::Blocking,
+                );
+            });
+
+        Ok(())
+    }
+
     // Note: #[cfg(feature = "diagnostics")] somehow conflicts with #[napi]
     // Hence we declare the method in all cases and switch cfg inside the body
     // note that `callback` is prefixed with _ to avoid warning in "normal" build
@@ -259,4 +293,44 @@ impl NapiAudioContext {
     // attribute EventHandler onerror;
     // [SameObject] readonly attribute AudioPlaybackStats playbackStats;
     // AudioTimestamp getOutputTimestamp ();
+}
+
+/// Non-standard: the time one node spent rendering since the last read, in seconds
+#[napi(object)]
+pub struct NapiNodeRenderTime {
+    pub id: f64,
+    pub render_group: u32,
+    pub render_tag: u32,
+    pub total: f64,
+    pub worst: f64,
+    pub quanta: u32,
+}
+
+/// Non-standard: the render times of the nodes that rendered since the last read
+#[napi(object)]
+pub struct NapiRenderTimes {
+    pub nodes: Vec<NapiNodeRenderTime>,
+    /// Nodes that rendered but found no room: read with a larger capacity
+    pub missed: u32,
+}
+
+impl NapiRenderTimes {
+    fn new(times: AudioRenderTimes) -> Self {
+        let nodes = times
+            .nodes
+            .iter()
+            .map(|node| NapiNodeRenderTime {
+                id: node.id as f64,
+                render_group: node.render_group,
+                render_tag: node.render_tag,
+                total: node.total.as_secs_f64(),
+                worst: node.worst.as_secs_f64(),
+                quanta: node.quanta,
+            })
+            .collect();
+        Self {
+            nodes,
+            missed: times.missed as u32,
+        }
+    }
 }

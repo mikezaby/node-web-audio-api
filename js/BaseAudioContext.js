@@ -206,6 +206,30 @@ export class BaseAudioContext extends EventTarget {
     this[kNapiObj].setRenderGroup(group);
   }
 
+  /**
+   * Non-standard: set the render tag of the nodes created from now on
+   *
+   * A tag is a number the caller gives meaning to, such as the part of a patch that created a
+   * node. It changes nothing in the rendering: AudioContext's readRenderTimes reports it with
+   * each node's render time. Tag 0 is the default.
+   */
+  setRenderTag(tag) {
+    if (!(this instanceof BaseAudioContext)) {
+      throw new TypeError('Invalid Invocation: Value of \'this\' must be of type \'BaseAudioContext\'');
+    }
+
+    if (arguments.length < 1) {
+      throw new TypeError(`Failed to execute 'setRenderTag' on 'BaseAudioContext': 1 argument required, but only ${arguments.length} present`);
+    }
+
+    tag = conversions['unsigned long'](tag, {
+      enforceRange: true,
+      context: `Failed to execute 'setRenderTag' on 'BaseAudioContext': The provided value (${tag})`,
+    });
+
+    this[kNapiObj].setRenderTag(tag);
+  }
+
   get state() {
     if (!(this instanceof BaseAudioContext)) {
       throw new TypeError('Invalid Invocation: Value of \'this\' must be of type \'BaseAudioContext\'');
@@ -540,6 +564,7 @@ Object.defineProperties(BaseAudioContext.prototype, {
   currentTime: kEnumerableProperty,
   renderQuantumSize: kEnumerableProperty,
   setRenderGroup: kEnumerableProperty,
+  setRenderTag: kEnumerableProperty,
   state: kEnumerableProperty,
   decodeAudioData: kEnumerableProperty,
   createBuffer: kEnumerableProperty,
