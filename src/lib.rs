@@ -82,4 +82,6 @@ mod media_streams;
 fn init() {
     // Do not print panic messages, they are handled through JS errors
     std::panic::set_hook(Box::new(|_panic_info| {}));
+    // web-audio-api's log records go to stderr: errors only, unless RUST_LOG asks for more
+    let _ = env_logger::try_init();
 }
