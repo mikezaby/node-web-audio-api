@@ -24,6 +24,7 @@ import {
   kPrivateConstructor,
   kWorkletRelease,
   kCheckProcessorsCreated,
+  kFlushNativePorts,
 } from './lib/symbols.js';
 import {
   kEnumerableProperty,
@@ -145,7 +146,8 @@ export class AudioWorklet {
   #promiseId = 0;
   #workletParamDescriptorsMap = new Map();
   #pendingCreateProcessors = new Set();
-  #nativePorts = new Set();
+  // a native port's far end, and what hands its queued messages over now
+  #nativePorts = new Map();
 
 
   constructor(options) {
@@ -338,6 +340,12 @@ export class AudioWorklet {
       }
     };
 
+    const flush = () => {
+      for (let queued; (queued = receiveMessageOnPort(port2)) !== undefined;) {
+        forward(queued.message);
+      }
+    };
+
     port2.on('message', forward);
     port2.unref();
     napiObj.onmessage(message => {
@@ -348,20 +356,29 @@ export class AudioWorklet {
 
       // The processor returned false, after posting all it posted before.
       // What the node posted is handed over first, in order and once.
-      for (let queued; (queued = receiveMessageOnPort(port2)) !== undefined;) {
-        forward(queued.message);
-      }
+      flush();
       port2.close();
       this.#nativePorts.delete(port2);
       target = null;
     });
-    this.#nativePorts.add(port2);
+    this.#nativePorts.set(port2, flush);
 
     return port1;
   }
 
+  // Hands every native processor what its node posted and the message
+  // channel has not delivered yet, in order and once. The channel delivers a
+  // macrotask later, while an offline render runs on its own thread: flushed
+  // before the render starts or resumes, a message posted before reaches the
+  // processor before the render does, every time.
+  [kFlushNativePorts]() {
+    for (const flush of this.#nativePorts.values()) {
+      flush();
+    }
+  }
+
   async [kWorkletRelease]() {
-    for (const port of this.#nativePorts) {
+    for (const port of this.#nativePorts.keys()) {
       port.close();
     }
     this.#nativePorts.clear();

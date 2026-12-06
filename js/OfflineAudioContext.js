@@ -15,6 +15,7 @@ import {
   kNapiObj,
   kWorkletRelease,
   kCheckProcessorsCreated,
+  kFlushNativePorts,
 } from './lib/symbols.js';
 
 import { BaseAudioContext } from './BaseAudioContext.js';
@@ -132,6 +133,7 @@ export class OfflineAudioContext extends BaseAudioContext {
 
     // Make sure all AudioWorkletProcessor are instantiated before rendering
     await this.audioWorklet[kCheckProcessorsCreated]();
+    this.audioWorklet[kFlushNativePorts]();
 
     let napiAudioBuffer;
 
@@ -158,6 +160,8 @@ export class OfflineAudioContext extends BaseAudioContext {
     if (!(this instanceof OfflineAudioContext)) {
       throw new TypeError(`Invalid Invocation: Value of 'this' must be of type 'OfflineAudioContext'`);
     }
+
+    this.audioWorklet[kFlushNativePorts]();
 
     try {
       await this[kNapiObj].resume();

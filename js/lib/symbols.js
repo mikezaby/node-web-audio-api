@@ -8,3 +8,4 @@ export const kProcessorRegistered = Symbol('node-web-audio-api:processor-registe
 export const kGetParameterDescriptors = Symbol('node-web-audio-api:get-parameter-descriptors');
 export const kWorkletRelease = Symbol('node-web-audio-api:worklet-release');
 export const kCheckProcessorsCreated = Symbol('node-web-audio-api:check-processor-created');
+export const kFlushNativePorts = Symbol('node-web-audio-api:flush-native-ports');
